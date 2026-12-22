@@ -2,7 +2,8 @@
 
 A paste board for my own devices: paste, drop or share links, text, pictures
 and files, and find them again on the others.
-Things can be tagged, and open pages update live.
+Things can be tagged, and open pages update live. A link straight to a picture
+or video is saved with a copy, so it still plays when the link stops working.
 
 ## Security
 
@@ -36,7 +37,8 @@ and saved files never run as part of the site.
 | `STASH_ADDR` | `:8080` | Listen address |
 | `STASH_DATA_DIR` | `data` | SQLite database and file contents |
 | `STASH_MAX_UPLOAD_MB` | `512` | Largest single upload |
-| `STASH_FETCH_TITLES` | `true` | Look up titles of saved links, from public addresses only |
+| `STASH_FETCH_LINKS` | `true` | Look up titles of saved links and keep a copy of linked pictures and videos, from public addresses only |
+| `STASH_MAX_MEDIA_MB` | `100` | Larger pictures and videos stay ordinary links |
 | `TZ` | UTC | Time zone of the dates on the page |
 
 ## API

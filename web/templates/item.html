@@ -1,22 +1,17 @@
 {{define "item"}}
 <li id="item-{{.ID}}" class="item{{if .Pinned}} pinned{{end}}">
   {{if eq .Kind "link"}}
-  <a class="title" href="{{.Text}}" target="_blank" rel="noreferrer">{{or .Title .Text}}</a>
-  {{if .Title}}<div class="sub">{{.Text}}</div>{{end}}
+  {{if .Mime}}{{template "media" .}}{{end}}
+  <a class="title" href="{{.Text}}" target="_blank" rel="noreferrer">{{or .Title .Filename .Text}}</a>
+  {{if or .Title .Filename}}<div class="sub">{{.Text}}{{if .Mime}} · {{size .Size}}{{end}}</div>{{end}}
   {{else if eq .Kind "text"}}
   {{if .Title}}<div class="title">{{.Title}}</div>{{end}}
   {{if long .Text}}
   <details class="long" id="long-{{.ID}}"><summary>Show all</summary></details>
   {{end}}
   <p class="text">{{range segments .Text}}{{if .Link}}<a href="{{.Text}}" target="_blank" rel="noreferrer">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</p>
-  {{else if eq .Kind "image"}}
-  <a href="/files/{{.ID}}" target="_blank"><img src="/files/{{.ID}}" alt="{{.Filename}}" loading="lazy"></a>
-  <div class="sub">{{.Filename}} · {{size .Size}}</div>
-  {{else if isType .Mime "video"}}
-  <video id="media-{{.ID}}" src="/files/{{.ID}}" controls preload="metadata"></video>
-  <div class="sub">{{.Filename}} · {{size .Size}}</div>
-  {{else if isType .Mime "audio"}}
-  <audio id="media-{{.ID}}" src="/files/{{.ID}}" controls preload="none"></audio>
+  {{else if or (eq .Kind "image") (isType .Mime "video") (isType .Mime "audio")}}
+  {{template "media" .}}
   <div class="sub">{{.Filename}} · {{size .Size}}</div>
   {{else}}
   <a class="title" href="/files/{{.ID}}" target="_blank">{{.Filename}}</a>
@@ -48,4 +43,14 @@
     <button type="button" hx-delete="/api/items/{{.ID}}" hx-swap="none" hx-confirm="Delete this for all devices?">Delete</button>
   </div>
 </li>
+{{end}}
+
+{{define "media"}}
+{{if isType .Mime "video"}}
+<video id="media-{{.ID}}" src="/files/{{.ID}}" controls playsinline preload="metadata"></video>
+{{else if isType .Mime "audio"}}
+<audio id="media-{{.ID}}" src="/files/{{.ID}}" controls preload="none"></audio>
+{{else}}
+<a href="/files/{{.ID}}" target="_blank"><img src="/files/{{.ID}}" alt="{{.Filename}}" loading="lazy"></a>
+{{end}}
 {{end}}

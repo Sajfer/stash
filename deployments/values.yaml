@@ -10,8 +10,11 @@ fullnameOverride: ""
 
 # Largest single upload
 maxUploadMB: 512
-# Look up the titles of saved links. The server requests each saved page once.
-fetchTitles: true
+# Look up the titles of saved links, and keep a copy of linked pictures and
+# videos. The server requests each saved link once.
+fetchLinks: true
+# Larger pictures and videos stay ordinary links
+maxMediaMB: 100
 # For the dates on the page
 timezone: Europe/Stockholm
 

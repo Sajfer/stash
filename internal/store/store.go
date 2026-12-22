@@ -28,8 +28,9 @@ const (
 // ErrNotFound means there is no item with that ID.
 var ErrNotFound = errors.New("item not found")
 
-// Item is one saved thing. Text holds the text or the URL; Filename, Mime and
-// Size are only set for images and files.
+// Item is one saved thing. Text holds the text or the URL. Filename, Mime and
+// Size are set for images and files, and for links to a picture or video that
+// a copy was saved of.
 type Item struct {
 	ID       string `json:"id"`
 	Kind     string `json:"kind"`
@@ -166,6 +167,21 @@ func writeFile(path string, r io.Reader) (size int64, err error) {
 	return size, os.Rename(tmp, path)
 }
 
+// AttachFile saves the contents of r with an existing item.
+func (s *Store) AttachFile(ctx context.Context, id, filename, mime string, r io.Reader) error {
+	path := s.path(id)
+	size, err := writeFile(path, r)
+	if err != nil {
+		return err
+	}
+	err = s.change(ctx, "UPDATE items SET filename = ?, mime = ?, size = ? WHERE id = ?", filename, mime, size, id)
+	if err != nil {
+		// Also when the item was deleted in the meantime
+		_ = os.Remove(path)
+	}
+	return err
+}
+
 func (s *Store) insert(ctx context.Context, it Item) (Item, error) {
 	it.Created = time.Now().UnixMilli()
 	it.Tags = []string{}
@@ -175,7 +191,8 @@ func (s *Store) insert(ctx context.Context, it Item) (Item, error) {
 	return it, err
 }
 
-// Query selects items for List. Empty fields match everything.
+// Query selects items for List. Empty fields match everything. The image kind
+// includes links to pictures.
 type Query struct {
 	Kind   string
 	Tag    string
@@ -187,7 +204,7 @@ type Query struct {
 func (s *Store) List(ctx context.Context, q Query) ([]Item, error) {
 	like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q.Search) + "%"
 	rows, err := s.db.QueryContext(ctx, selectItems+`
-		WHERE (?1 = '' OR kind = ?1)
+		WHERE (?1 = '' OR kind = ?1 OR (?1 = 'image' AND mime LIKE 'image/%'))
 		AND (?2 = '' OR id IN (SELECT item_id FROM tags WHERE tag = ?2))
 		AND (text LIKE ?3 ESCAPE '\' OR title LIKE ?3 ESCAPE '\' OR filename LIKE ?3 ESCAPE '\'
 			OR id IN (SELECT item_id FROM tags WHERE tag LIKE ?3 ESCAPE '\'))
@@ -272,14 +289,14 @@ func (s *Store) RemoveTag(ctx context.Context, id, tag string) error {
 	return s.change(ctx, "DELETE FROM tags WHERE item_id = ? AND tag = ?", id, tag)
 }
 
-// OpenFile opens the contents of an image or file.
+// OpenFile opens the file of an item that has one.
 func (s *Store) OpenFile(ctx context.Context, id string) (Item, *os.File, error) {
 	// Looking the item up first also means only known IDs become paths
 	it, err := s.Get(ctx, id)
 	if err != nil {
 		return Item{}, nil, err
 	}
-	if it.Kind != KindImage && it.Kind != KindFile {
+	if it.Mime == "" {
 		return Item{}, nil, ErrNotFound
 	}
 	f, err := os.Open(s.path(it.ID))

@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/sajfer/stash/internal/link"
 	"github.com/sajfer/stash/internal/store"
 )
 
@@ -41,8 +42,8 @@ var inlineTypes = []string{
 type Options struct {
 	// MaxUpload is the largest request in bytes
 	MaxUpload int64
-	// FetchTitle looks up a link's title; nil turns that off
-	FetchTitle func(ctx context.Context, url string) (string, error)
+	// FetchLink looks at a saved link, see link.Fetcher; nil turns that off
+	FetchLink func(ctx context.Context, url string, save link.SaveFunc) (title string, err error)
 }
 
 // Server handles every request.
@@ -51,12 +52,16 @@ type Server struct {
 	opts    Options
 	events  *events
 	handler http.Handler
-	jobs    sync.WaitGroup
+	// Background work, and what stops it
+	jobs   sync.WaitGroup
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 // New returns a Server for st.
 func New(st *store.Store, opts Options) *Server {
 	s := &Server{store: st, opts: opts, events: newEvents()}
+	s.ctx, s.cancel = context.WithCancel(context.Background())
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/items", s.list)
 	mux.HandleFunc("POST /api/items", s.create)
@@ -84,8 +89,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.handler.ServeHTTP(w, r)
 }
 
-// CloseStreams ends the open event streams.
-func (s *Server) CloseStreams() { s.events.close() }
+// Stop ends the open event streams and background work.
+func (s *Server) Stop() {
+	s.events.close()
+	s.cancel()
+}
 
 // Wait waits for background work.
 func (s *Server) Wait() { s.jobs.Wait() }
@@ -241,8 +249,8 @@ func (s *Server) save(w http.ResponseWriter, r *http.Request) (items []store.Ite
 		}
 	}
 	for _, it := range items {
-		if it.Kind == store.KindLink && it.Title == "" {
-			s.lookUpTitle(it)
+		if it.Kind == store.KindLink {
+			s.fetchLink(it)
 		}
 	}
 	return items, nil
@@ -306,28 +314,29 @@ func fileType(name, declared string) string {
 	return typ
 }
 
-func (s *Server) lookUpTitle(it store.Item) {
-	if s.opts.FetchTitle == nil {
+// fetchLink adds the page's title, or a copy of the picture or video, to a
+// link in the background. When that fails it stays an ordinary link.
+func (s *Server) fetchLink(it store.Item) {
+	if s.opts.FetchLink == nil {
 		return
 	}
 	s.jobs.Go(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		title, err := s.opts.FetchTitle(ctx, it.Text)
-		if err != nil {
-			slog.Info("no title for link", "id", it.ID, "error", err)
-			return
+		saved := false
+		title, err := s.opts.FetchLink(s.ctx, it.Text, func(filename, typ string, r io.Reader) error {
+			err := s.store.AttachFile(s.ctx, it.ID, filename, typ, r)
+			saved = err == nil
+			return err
+		})
+		if err == nil && title != "" && it.Title == "" {
+			err = s.store.SetTitle(s.ctx, it.ID, title)
+			saved = err == nil
 		}
-		if title == "" {
-			return
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			slog.Info("could not look at link", "id", it.ID, "error", err)
 		}
-		if err := s.store.SetTitle(ctx, it.ID, title); err != nil {
-			if !errors.Is(err, store.ErrNotFound) {
-				slog.Error("could not save title", "id", it.ID, "error", err)
-			}
-			return
+		if saved {
+			s.events.publish()
 		}
-		s.events.publish()
 	})
 }
 
