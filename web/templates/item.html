@@ -11,7 +11,7 @@
     {{if long .Text}}
     <details class="long" id="long-{{.ID}}"><summary><span>Show all</span><span>Show less</span></summary></details>
     {{end}}
-    <p class="text">{{range segments .Text}}{{if .Link}}<a href="{{.Text}}" target="_blank" rel="noreferrer">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</p>
+    <p class="text">{{range segments .Text}}{{if .Link}}<a href="{{.Link}}" target="_blank" rel="noreferrer">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</p>
     {{else}}
     <a class="title file" href="/files/{{.ID}}" target="_blank">{{if eq .Kind "file"}}<svg class="icon" aria-hidden="true"><use href="/icons.svg#file"/></svg>{{end}}<span>{{.Filename}}</span></a>
     {{end}}

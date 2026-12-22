@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
-	"net/url"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -228,8 +227,8 @@ func (s *Server) save(w http.ResponseWriter, r *http.Request) (items []store.Ite
 	}
 	if strings.TrimSpace(text) != "" {
 		kind := store.KindText
-		if isLink(text) {
-			kind, text = store.KindLink, strings.TrimSpace(text)
+		if link, ok := parseLink(text); ok {
+			kind, text = store.KindLink, link
 		}
 		it, err := s.store.AddText(ctx, kind, text, title)
 		if err != nil {
@@ -292,15 +291,6 @@ func combine(fields map[string]string) (text, title string) {
 		text += "\n" + link
 	}
 	return text, title
-}
-
-func isLink(text string) bool {
-	text = strings.TrimSpace(text)
-	if strings.ContainsAny(text, " \t\r\n") {
-		return false
-	}
-	u, err := url.Parse(text)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 func fileType(name, declared string) string {

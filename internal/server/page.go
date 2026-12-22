@@ -6,7 +6,6 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -121,24 +120,6 @@ func static() http.Handler {
 		}
 		files.ServeHTTP(w, r)
 	})
-}
-
-var linkInText = regexp.MustCompile(`https?://[^\s<>"]*[^\s<>".,;:!?)\]']`)
-
-// segment is a piece of text, or a link when Link is set.
-type segment struct {
-	Text string
-	Link bool
-}
-
-func segments(text string) []segment {
-	var out []segment
-	end := 0
-	for _, m := range linkInText.FindAllStringIndex(text, -1) {
-		out = append(out, segment{text[end:m[0]], false}, segment{text[m[0]:m[1]], true})
-		end = m[1]
-	}
-	return append(out, segment{text[end:], false})
 }
 
 // formatTime leaves out the year when it is the current one.
