@@ -21,9 +21,10 @@ const changedEvent = "stash-changed"
 
 var templates = template.Must(template.New("").Funcs(template.FuncMap{
 	"size":     formatSize,
-	"when":     func(ms int64) string { return time.UnixMilli(ms).Format("2 Jan 2006, 15:04") },
+	"when":     func(ms int64) string { return formatTime(time.UnixMilli(ms), time.Now()) },
 	"datetime": func(ms int64) string { return time.UnixMilli(ms).UTC().Format(time.RFC3339) },
 	"segments": segments,
+	"shortURL": shortURL,
 	"long":     func(s string) bool { return len(s) > 1200 || strings.Count(s, "\n") >= 12 },
 	"isType":   func(typ, prefix string) bool { return strings.HasPrefix(typ, prefix+"/") },
 }).ParseFS(web.Templates(), "*.html"))
@@ -138,6 +139,23 @@ func segments(text string) []segment {
 		end = m[1]
 	}
 	return append(out, segment{text[end:], false})
+}
+
+// formatTime leaves out the year when it is the current one.
+func formatTime(t, now time.Time) string {
+	if t.Year() == now.Year() {
+		return t.Format("2 Jan, 15:04")
+	}
+	return t.Format("2 Jan 2006, 15:04")
+}
+
+// shortURL is the part of a link worth reading: no scheme, www or parameters.
+func shortURL(link string) string {
+	u, err := url.Parse(link)
+	if err != nil {
+		return link
+	}
+	return strings.TrimPrefix(u.Host, "www.") + strings.TrimSuffix(u.Path, "/")
 }
 
 func formatSize(bytes int64) string {

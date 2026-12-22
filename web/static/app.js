@@ -34,10 +34,11 @@ async function api(path, options) {
 // --- htmx
 
 // What the server's version of the list must not undo: folded out parts,
-// hidden broken pictures, and whatever is being typed
+// hidden broken pictures, the cards' places, and whatever is being typed
 Idiomorph.defaults.ignoreActiveValue = true;
 Idiomorph.defaults.callbacks.beforeAttributeUpdated = (name, node) => !(
   (name === 'open' && node.matches('details')) || (name === 'class' && node.matches('img.broken'))
+  || (name === 'style' && node.matches('.item'))
 );
 
 document.addEventListener('htmx:responseError', (e) => toast(e.detail.xhr.responseText.trim() || 'Something went wrong'));
@@ -150,6 +151,24 @@ document.addEventListener('drop', (e) => {
   const text = files.length ? '' : e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain');
   attempt(() => save({ text, files }));
 });
+
+// --- Layout
+
+// Grid rows are 1px, so cards of different heights fit closely together, still
+// in reading order
+const GAP = 16;
+const sizes = new ResizeObserver((entries) => {
+  for (const { target } of entries) {
+    target.style.gridRowEnd = `span ${Math.ceil(target.getBoundingClientRect().height) + GAP}`;
+  }
+});
+function pack() {
+  sizes.disconnect(); // also lets go of removed cards
+  for (const item of document.querySelectorAll('.item')) sizes.observe(item);
+}
+$('list').classList.add('packed');
+new MutationObserver(pack).observe($('list'), { childList: true, subtree: true });
+pack();
 
 // --- Copying
 
