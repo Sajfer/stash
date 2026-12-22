@@ -13,8 +13,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
+	"github.com/sajfer/stash/internal/link"
 	"github.com/sajfer/stash/internal/store"
 )
 
@@ -229,13 +231,13 @@ func TestOtherSitesCannotWrite(t *testing.T) {
 
 func TestTitleAndEvents(t *testing.T) {
 	release := make(chan struct{})
-	f := setup(t, Options{FetchTitle: func(context.Context, string) (string, error) {
+	f := setup(t, Options{FetchLink: func(context.Context, string, link.SaveFunc) (string, error) {
 		<-release
 		return "Example", nil
 	}})
 	srv := httptest.NewServer(f.app)
 	defer srv.Close()
-	defer f.app.CloseStreams()
+	defer f.app.Stop()
 
 	resp, err := http.Get(srv.URL + "/api/events")
 	if err != nil {
@@ -272,6 +274,51 @@ func TestTitleAndEvents(t *testing.T) {
 	expect("changed")
 	if title := f.list("")[0].Title; title != "Example" {
 		t.Errorf("title %q", title)
+	}
+}
+
+func TestLinkToMedia(t *testing.T) {
+	var broken, deleted bool
+	var f fixture
+	f = setup(t, Options{FetchLink: func(_ context.Context, _ string, save link.SaveFunc) (string, error) {
+		if deleted {
+			f.call(http.MethodDelete, "/api/items/"+f.list("?q=gone")[0].ID)
+		}
+		r := io.Reader(strings.NewReader("moving"))
+		if broken {
+			r = io.MultiReader(r, iotest.ErrReader(io.ErrUnexpectedEOF))
+		}
+		return "", save("cat.gif", "image/gif", r)
+	}})
+	it := f.save(map[string]string{"text": "https://example.com/cat"})[0]
+	f.app.Wait()
+	got := f.list("?kind=image")
+	if len(got) != 1 || got[0].Kind != "link" || got[0].Filename != "cat.gif" || got[0].Size != 6 || got[0].Text != it.Text {
+		t.Fatalf("got %+v", got)
+	}
+	if body := f.call(http.MethodGet, "/files/"+it.ID).Body.String(); body != "moving" {
+		t.Errorf("file: %q", body)
+	}
+	if body := f.call(http.MethodGet, "/").Body.String(); !strings.Contains(body, `<img src="/files/`+it.ID) || !strings.Contains(body, it.Text) {
+		t.Error("the page lacks the picture or the link")
+	}
+	f.call(http.MethodDelete, "/api/items/"+it.ID)
+
+	broken = true
+	it = f.save(map[string]string{"text": "https://example.com/broken"})[0]
+	f.app.Wait()
+	if got := f.list(""); len(got) != 1 || got[0].Mime != "" || f.blobs() != 0 {
+		t.Errorf("after a failed download: %+v, %d files", got, f.blobs())
+	}
+	if rec := f.call(http.MethodGet, "/files/"+it.ID); rec.Code != http.StatusNotFound {
+		t.Errorf("file of a plain link: %d", rec.Code)
+	}
+
+	broken, deleted = false, true
+	f.save(map[string]string{"text": "https://example.com/gone"})
+	f.app.Wait()
+	if len(f.list("")) != 1 || f.blobs() != 0 {
+		t.Errorf("deleted while downloading: %d files", f.blobs())
 	}
 }
 

@@ -1,0 +1,56 @@
+{{define "item"}}
+<li id="item-{{.ID}}" class="item{{if .Pinned}} pinned{{end}}">
+  {{if eq .Kind "link"}}
+  {{if .Mime}}{{template "media" .}}{{end}}
+  <a class="title" href="{{.Text}}" target="_blank" rel="noreferrer">{{or .Title .Filename .Text}}</a>
+  {{if or .Title .Filename}}<div class="sub">{{.Text}}{{if .Mime}} · {{size .Size}}{{end}}</div>{{end}}
+  {{else if eq .Kind "text"}}
+  {{if .Title}}<div class="title">{{.Title}}</div>{{end}}
+  {{if long .Text}}
+  <details class="long" id="long-{{.ID}}"><summary>Show all</summary></details>
+  {{end}}
+  <p class="text">{{range segments .Text}}{{if .Link}}<a href="{{.Text}}" target="_blank" rel="noreferrer">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</p>
+  {{else if or (eq .Kind "image") (isType .Mime "video") (isType .Mime "audio")}}
+  {{template "media" .}}
+  <div class="sub">{{.Filename}} · {{size .Size}}</div>
+  {{else}}
+  <a class="title" href="/files/{{.ID}}" target="_blank">{{.Filename}}</a>
+  <div class="sub">{{.Mime}} · {{size .Size}}</div>
+  {{end}}
+
+  <div class="tags">
+    {{$id := .ID}}
+    {{range .Tags}}
+    <span class="tag"><a href="/?tag={{.}}">{{.}}</a><button type="button" aria-label="Remove tag {{.}}"
+      hx-delete="/api/items/{{$id}}/tags?tag={{. | urlquery}}" hx-swap="none">×</button></span>
+    {{end}}
+    <details class="add-tag" id="add-tag-{{.ID}}">
+      <summary>+ Tag</summary>
+      <form hx-post="/api/items/{{.ID}}/tags" hx-swap="none">
+        <input id="new-tag-{{.ID}}" name="tags" list="known-tags" autocomplete="off" autocapitalize="none" required aria-label="New tag">
+        <button type="submit">Add</button>
+      </form>
+    </details>
+  </div>
+
+  <div class="actions">
+    <time class="sub" datetime="{{datetime .Created}}">{{when .Created}}</time>
+    {{if eq .Kind "image"}}<button type="button" data-copy-image="/files/{{.ID}}">Copy</button>
+    {{else if ne .Kind "file"}}<button type="button" data-copy="{{.Text}}">Copy</button>{{end}}
+    {{if .Filename}}<a href="/files/{{.ID}}?download">Download</a>{{end}}
+    {{if .Pinned}}<button type="button" hx-delete="/api/items/{{.ID}}/pin" hx-swap="none">Unpin</button>
+    {{else}}<button type="button" hx-put="/api/items/{{.ID}}/pin" hx-swap="none">Pin</button>{{end}}
+    <button type="button" hx-delete="/api/items/{{.ID}}" hx-swap="none" hx-confirm="Delete this for all devices?">Delete</button>
+  </div>
+</li>
+{{end}}
+
+{{define "media"}}
+{{if isType .Mime "video"}}
+<video id="media-{{.ID}}" src="/files/{{.ID}}" controls playsinline preload="metadata"></video>
+{{else if isType .Mime "audio"}}
+<audio id="media-{{.ID}}" src="/files/{{.ID}}" controls preload="none"></audio>
+{{else}}
+<a href="/files/{{.ID}}" target="_blank"><img src="/files/{{.ID}}" alt="{{.Filename}}" loading="lazy"></a>
+{{end}}
+{{end}}

@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sajfer/stash/internal/link"
 	"github.com/sajfer/stash/internal/server"
 	"github.com/sajfer/stash/internal/store"
-	"github.com/sajfer/stash/internal/title"
 )
 
 func main() {
@@ -30,9 +30,13 @@ func run() error {
 	if err != nil || maxUploadMB < 1 {
 		return errors.New("STASH_MAX_UPLOAD_MB must be a positive number")
 	}
-	fetchTitles, err := strconv.ParseBool(env("STASH_FETCH_TITLES", "true"))
+	fetchLinks, err := strconv.ParseBool(env("STASH_FETCH_LINKS", "true"))
 	if err != nil {
-		return errors.New("STASH_FETCH_TITLES must be true or false")
+		return errors.New("STASH_FETCH_LINKS must be true or false")
+	}
+	maxMediaMB, err := strconv.ParseInt(env("STASH_MAX_MEDIA_MB", "100"), 10, 64)
+	if err != nil || maxMediaMB < 1 {
+		return errors.New("STASH_MAX_MEDIA_MB must be a positive number")
 	}
 
 	st, err := store.Open(env("STASH_DATA_DIR", "data"))
@@ -42,8 +46,8 @@ func run() error {
 	defer st.Close()
 
 	opts := server.Options{MaxUpload: maxUploadMB << 20}
-	if fetchTitles {
-		opts.FetchTitle = title.NewFetcher().Fetch
+	if fetchLinks {
+		opts.FetchLink = link.NewFetcher(maxMediaMB << 20).Fetch
 	}
 	app := server.New(st, opts)
 
@@ -55,7 +59,7 @@ func run() error {
 	}
 	// Event streams never end by themselves, so end them before waiting for
 	// the open requests
-	srv.RegisterOnShutdown(app.CloseStreams)
+	srv.RegisterOnShutdown(app.Stop)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

@@ -17,13 +17,16 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
+	"github.com/sajfer/stash/internal/link"
 	"github.com/sajfer/stash/internal/store"
-	"github.com/sajfer/stash/web"
 )
 
 const (
 	maxText      = 1 << 20
+	maxTags      = 20
+	maxTagRunes  = 50
 	defaultLimit = 60
 	maxLimit     = 5000
 )
@@ -39,8 +42,8 @@ var inlineTypes = []string{
 type Options struct {
 	// MaxUpload is the largest request in bytes
 	MaxUpload int64
-	// FetchTitle looks up a link's title; nil turns that off
-	FetchTitle func(ctx context.Context, url string) (string, error)
+	// FetchLink looks at a saved link, see link.Fetcher; nil turns that off
+	FetchLink func(ctx context.Context, url string, save link.SaveFunc) (title string, err error)
 }
 
 // Server handles every request.
@@ -49,23 +52,31 @@ type Server struct {
 	opts    Options
 	events  *events
 	handler http.Handler
-	jobs    sync.WaitGroup
+	// Background work, and what stops it
+	jobs   sync.WaitGroup
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 // New returns a Server for st.
 func New(st *store.Store, opts Options) *Server {
 	s := &Server{store: st, opts: opts, events: newEvents()}
+	s.ctx, s.cancel = context.WithCancel(context.Background())
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/items", s.list)
 	mux.HandleFunc("POST /api/items", s.create)
 	mux.HandleFunc("DELETE /api/items/{id}", s.remove)
 	mux.HandleFunc("PUT /api/items/{id}/pin", s.pin(true))
 	mux.HandleFunc("DELETE /api/items/{id}/pin", s.pin(false))
+	mux.HandleFunc("POST /api/items/{id}/tags", s.addTags)
+	mux.HandleFunc("DELETE /api/items/{id}/tags", s.removeTag)
+	mux.HandleFunc("GET /api/tags", s.tags)
 	mux.HandleFunc("GET /api/events", s.events.serve)
 	mux.HandleFunc("GET /files/{id}", s.file)
 	mux.HandleFunc("POST /share", s.share)
 	mux.HandleFunc("GET /healthz", s.health)
-	mux.Handle("GET /", ui())
+	mux.HandleFunc("GET /{$}", s.page)
+	mux.Handle("GET /", static())
 	// There is no login, so other websites must not be able to use a
 	// visitor's browser to write here
 	s.handler = http.NewCrossOriginProtection().Handler(mux)
@@ -78,46 +89,43 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.handler.ServeHTTP(w, r)
 }
 
-// CloseStreams ends the open event streams.
-func (s *Server) CloseStreams() { s.events.close() }
+// Stop ends the open event streams and background work.
+func (s *Server) Stop() {
+	s.events.close()
+	s.cancel()
+}
 
 // Wait waits for background work.
 func (s *Server) Wait() { s.jobs.Wait() }
 
-func ui() http.Handler {
-	files := http.FileServerFS(web.Files())
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy",
-			"default-src 'self'; img-src 'self' blob:; object-src 'none'; "+
-				"base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
-		// Embedded files have no modification time; always load the current UI
-		w.Header().Set("Cache-Control", "no-cache")
-		if r.URL.Path == "/manifest.webmanifest" {
-			w.Header().Set("Content-Type", "application/manifest+json")
-		}
-		files.ServeHTTP(w, r)
-	})
-}
-
 func (s *Server) list(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	limit := defaultLimit
-	if v := q.Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 {
-			http.Error(w, "limit must be a positive number", http.StatusBadRequest)
-			return
-		}
-		limit = min(n, maxLimit)
+	q, err := parseQuery(r)
+	if err != nil {
+		fail(w, err)
+		return
 	}
-	items, err := s.store.List(r.Context(), store.Query{
-		Kind: q.Get("kind"), Search: q.Get("q"), Limit: limit,
-	})
+	items, err := s.store.List(r.Context(), q)
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, items)
+}
+
+func parseQuery(r *http.Request) (store.Query, error) {
+	v := r.URL.Query()
+	q := store.Query{
+		Kind: v.Get("kind"), Tag: v.Get("tag"),
+		Search: strings.TrimSpace(v.Get("q")), Limit: defaultLimit,
+	}
+	if l := v.Get("limit"); l != "" {
+		n, err := strconv.Atoi(l)
+		if err != nil || n < 1 {
+			return q, badRequest("limit must be a positive number")
+		}
+		q.Limit = min(n, maxLimit)
+	}
+	return q, nil
 }
 
 func (s *Server) create(w http.ResponseWriter, r *http.Request) {
@@ -126,6 +134,7 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	w.Header().Set("HX-Trigger", changedEvent)
 	writeJSON(w, http.StatusCreated, items)
 }
 
@@ -144,7 +153,7 @@ type badRequest string
 func (e badRequest) Error() string { return string(e) }
 
 // save stores everything in a form: any number of files, and the fields text,
-// url and title. Either all of it is saved or nothing.
+// url, title and tags. The tags go on everything in the form. Either all of it is saved or nothing.
 func (s *Server) save(w http.ResponseWriter, r *http.Request) (items []store.Item, err error) {
 	r.Body = http.MaxBytesReader(w, r.Body, s.opts.MaxUpload)
 	ctx := r.Context()
@@ -167,7 +176,7 @@ func (s *Server) save(w http.ResponseWriter, r *http.Request) (items []store.Ite
 		if err := r.ParseForm(); err != nil {
 			return items, clientError(err)
 		}
-		for _, name := range []string{"text", "url", "title"} {
+		for _, name := range []string{"text", "url", "title", "tags"} {
 			fields[name] = r.PostForm.Get(name)
 		}
 	case "multipart/form-data":
@@ -209,6 +218,10 @@ func (s *Server) save(w http.ResponseWriter, r *http.Request) (items []store.Ite
 		return items, badRequest("send a form with the fields text or file")
 	}
 
+	tags, err := parseTags(fields["tags"])
+	if err != nil {
+		return items, err
+	}
 	text, title := combine(fields)
 	if len(text) > maxText {
 		return items, badRequest("the text is too long; save it as a file instead")
@@ -223,14 +236,47 @@ func (s *Server) save(w http.ResponseWriter, r *http.Request) (items []store.Ite
 			return items, err
 		}
 		items = append(items, it)
-		if kind == store.KindLink && title == "" {
-			s.lookUpTitle(it)
-		}
 	}
 	if len(items) == 0 {
 		return items, badRequest("nothing to save")
 	}
+	if len(tags) > 0 {
+		for i := range items {
+			if err := s.store.AddTags(ctx, items[i].ID, tags); err != nil {
+				return items, err
+			}
+			items[i].Tags = tags
+		}
+	}
+	for _, it := range items {
+		if it.Kind == store.KindLink {
+			s.fetchLink(it)
+		}
+	}
 	return items, nil
+}
+
+// parseTags reads a comma-separated list. Tags are lower case, so Recipes and
+// recipes are the same one.
+func parseTags(list string) ([]string, error) {
+	tags := []string{}
+	for tag := range strings.SplitSeq(list, ",") {
+		tag = strings.TrimLeft(strings.TrimSpace(tag), "#")
+		tag = strings.ToLower(strings.Join(strings.Fields(tag), " "))
+		if tag == "" {
+			continue
+		}
+		if utf8.RuneCountInString(tag) > maxTagRunes {
+			return nil, badRequest(fmt.Sprintf("a tag can have at most %d characters", maxTagRunes))
+		}
+		tags = append(tags, tag)
+	}
+	slices.Sort(tags)
+	tags = slices.Compact(tags)
+	if len(tags) > maxTags {
+		return nil, badRequest(fmt.Sprintf("at most %d tags at a time", maxTags))
+	}
+	return tags, nil
 }
 
 // combine merges the form fields into one text. Apps disagree on where they
@@ -268,28 +314,29 @@ func fileType(name, declared string) string {
 	return typ
 }
 
-func (s *Server) lookUpTitle(it store.Item) {
-	if s.opts.FetchTitle == nil {
+// fetchLink adds the page's title, or a copy of the picture or video, to a
+// link in the background. When that fails it stays an ordinary link.
+func (s *Server) fetchLink(it store.Item) {
+	if s.opts.FetchLink == nil {
 		return
 	}
 	s.jobs.Go(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		title, err := s.opts.FetchTitle(ctx, it.Text)
-		if err != nil {
-			slog.Info("no title for link", "id", it.ID, "error", err)
-			return
+		saved := false
+		title, err := s.opts.FetchLink(s.ctx, it.Text, func(filename, typ string, r io.Reader) error {
+			err := s.store.AttachFile(s.ctx, it.ID, filename, typ, r)
+			saved = err == nil
+			return err
+		})
+		if err == nil && title != "" && it.Title == "" {
+			err = s.store.SetTitle(s.ctx, it.ID, title)
+			saved = err == nil
 		}
-		if title == "" {
-			return
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			slog.Info("could not look at link", "id", it.ID, "error", err)
 		}
-		if err := s.store.SetTitle(ctx, it.ID, title); err != nil {
-			if !errors.Is(err, store.ErrNotFound) {
-				slog.Error("could not save title", "id", it.ID, "error", err)
-			}
-			return
+		if saved {
+			s.events.publish()
 		}
-		s.events.publish()
 	})
 }
 
@@ -303,12 +350,38 @@ func (s *Server) pin(pinned bool) http.HandlerFunc {
 	}
 }
 
+func (s *Server) tags(w http.ResponseWriter, r *http.Request) {
+	tags, err := s.store.Tags(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, tags)
+}
+
+func (s *Server) addTags(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxText)
+	tags, err := parseTags(r.PostFormValue("tags"))
+	if err == nil && len(tags) == 0 {
+		err = badRequest("no tag given")
+	}
+	if err == nil {
+		err = s.store.AddTags(r.Context(), r.PathValue("id"), tags)
+	}
+	s.changed(w, err)
+}
+
+func (s *Server) removeTag(w http.ResponseWriter, r *http.Request) {
+	s.changed(w, s.store.RemoveTag(r.Context(), r.PathValue("id"), r.URL.Query().Get("tag")))
+}
+
 func (s *Server) changed(w http.ResponseWriter, err error) {
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	s.events.publish()
+	w.Header().Set("HX-Trigger", changedEvent)
 	w.WriteHeader(http.StatusNoContent)
 }
 

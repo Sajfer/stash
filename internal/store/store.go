@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -27,8 +28,9 @@ const (
 // ErrNotFound means there is no item with that ID.
 var ErrNotFound = errors.New("item not found")
 
-// Item is one saved thing. Text holds the text or the URL; Filename, Mime and
-// Size are only set for images and files.
+// Item is one saved thing. Text holds the text or the URL. Filename, Mime and
+// Size are set for images and files, and for links to a picture or video that
+// a copy was saved of.
 type Item struct {
 	ID       string `json:"id"`
 	Kind     string `json:"kind"`
@@ -38,6 +40,8 @@ type Item struct {
 	Mime     string `json:"mime,omitempty"`
 	Size     int64  `json:"size,omitempty"`
 	Pinned   bool   `json:"pinned"`
+	// Tags are sorted, and never nil
+	Tags []string `json:"tags"`
 	// Created is in Unix milliseconds
 	Created int64 `json:"created"`
 }
@@ -61,9 +65,21 @@ CREATE TABLE IF NOT EXISTS items (
 	created  INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS items_order ON items (pinned DESC, created DESC);
+CREATE TABLE IF NOT EXISTS tags (
+	item_id TEXT NOT NULL REFERENCES items (id) ON DELETE CASCADE,
+	tag     TEXT NOT NULL,
+	PRIMARY KEY (item_id, tag)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS tags_tag ON tags (tag);
 `
 
-const columns = "id, kind, text, title, filename, mime, size, pinned, created"
+const (
+	columns = "id, kind, text, title, filename, mime, size, pinned, created"
+	// What scan reads: the columns and the tags as a JSON list
+	selectItems = "SELECT " + columns + `,
+		(SELECT json_group_array(tag ORDER BY tag) FROM tags WHERE item_id = id)
+		FROM items `
+)
 
 // Open opens the store in dir, creating it when needed.
 func Open(dir string) (*Store, error) {
@@ -83,7 +99,7 @@ func Open(dir string) (*Store, error) {
 	}
 
 	db, err := sql.Open("sqlite", filepath.Join(dir, "stash.db")+
-		"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)")
+		"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)&_pragma=foreign_keys(ON)")
 	if err != nil {
 		return nil, err
 	}
@@ -151,17 +167,35 @@ func writeFile(path string, r io.Reader) (size int64, err error) {
 	return size, os.Rename(tmp, path)
 }
 
+// AttachFile saves the contents of r with an existing item.
+func (s *Store) AttachFile(ctx context.Context, id, filename, mime string, r io.Reader) error {
+	path := s.path(id)
+	size, err := writeFile(path, r)
+	if err != nil {
+		return err
+	}
+	err = s.change(ctx, "UPDATE items SET filename = ?, mime = ?, size = ? WHERE id = ?", filename, mime, size, id)
+	if err != nil {
+		// Also when the item was deleted in the meantime
+		_ = os.Remove(path)
+	}
+	return err
+}
+
 func (s *Store) insert(ctx context.Context, it Item) (Item, error) {
 	it.Created = time.Now().UnixMilli()
+	it.Tags = []string{}
 	_, err := s.db.ExecContext(ctx,
 		"INSERT INTO items ("+columns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		it.ID, it.Kind, it.Text, it.Title, it.Filename, it.Mime, it.Size, it.Pinned, it.Created)
 	return it, err
 }
 
-// Query selects items for List. Empty fields match everything.
+// Query selects items for List. Empty fields match everything. The image kind
+// includes links to pictures.
 type Query struct {
 	Kind   string
+	Tag    string
 	Search string
 	Limit  int
 }
@@ -169,11 +203,13 @@ type Query struct {
 // List returns pinned items first, then the newest.
 func (s *Store) List(ctx context.Context, q Query) ([]Item, error) {
 	like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q.Search) + "%"
-	rows, err := s.db.QueryContext(ctx, "SELECT "+columns+` FROM items
-		WHERE (? = '' OR kind = ?)
-		AND (text LIKE ? ESCAPE '\' OR title LIKE ? ESCAPE '\' OR filename LIKE ? ESCAPE '\')
-		ORDER BY pinned DESC, created DESC, rowid DESC LIMIT ?`,
-		q.Kind, q.Kind, like, like, like, q.Limit)
+	rows, err := s.db.QueryContext(ctx, selectItems+`
+		WHERE (?1 = '' OR kind = ?1 OR (?1 = 'image' AND mime LIKE 'image/%'))
+		AND (?2 = '' OR id IN (SELECT item_id FROM tags WHERE tag = ?2))
+		AND (text LIKE ?3 ESCAPE '\' OR title LIKE ?3 ESCAPE '\' OR filename LIKE ?3 ESCAPE '\'
+			OR id IN (SELECT item_id FROM tags WHERE tag LIKE ?3 ESCAPE '\'))
+		ORDER BY pinned DESC, created DESC, rowid DESC LIMIT ?4`,
+		q.Kind, q.Tag, like, q.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +227,7 @@ func (s *Store) List(ctx context.Context, q Query) ([]Item, error) {
 
 // Get returns one item.
 func (s *Store) Get(ctx context.Context, id string) (Item, error) {
-	it, err := scan(s.db.QueryRowContext(ctx, "SELECT "+columns+" FROM items WHERE id = ?", id))
+	it, err := scan(s.db.QueryRowContext(ctx, selectItems+"WHERE id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Item{}, ErrNotFound
 	}
@@ -200,19 +236,67 @@ func (s *Store) Get(ctx context.Context, id string) (Item, error) {
 
 func scan(row interface{ Scan(...any) error }) (Item, error) {
 	var it Item
+	var tags []byte
 	err := row.Scan(&it.ID, &it.Kind, &it.Text, &it.Title, &it.Filename, &it.Mime,
-		&it.Size, &it.Pinned, &it.Created)
-	return it, err
+		&it.Size, &it.Pinned, &it.Created, &tags)
+	if err != nil {
+		return it, err
+	}
+	return it, json.Unmarshal(tags, &it.Tags)
 }
 
-// OpenFile opens the contents of an image or file.
+// TagCount is a tag and how many items have it.
+type TagCount struct {
+	Tag   string `json:"tag"`
+	Count int    `json:"count"`
+}
+
+// Tags returns every tag in use, by name.
+func (s *Store) Tags(ctx context.Context) ([]TagCount, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT tag, COUNT(*) FROM tags GROUP BY tag ORDER BY tag")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	tags := []TagCount{}
+	for rows.Next() {
+		var t TagCount
+		if err := rows.Scan(&t.Tag, &t.Count); err != nil {
+			return nil, err
+		}
+		tags = append(tags, t)
+	}
+	return tags, rows.Err()
+}
+
+// AddTags adds tags to an item, which may already have some of them.
+func (s *Store) AddTags(ctx context.Context, id string, tags []string) error {
+	if _, err := s.Get(ctx, id); err != nil {
+		return err
+	}
+	list, err := json.Marshal(tags)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx,
+		"INSERT OR IGNORE INTO tags (item_id, tag) SELECT items.id, value FROM items, json_each(?) WHERE items.id = ?",
+		string(list), id)
+	return err
+}
+
+// RemoveTag removes a tag from an item.
+func (s *Store) RemoveTag(ctx context.Context, id, tag string) error {
+	return s.change(ctx, "DELETE FROM tags WHERE item_id = ? AND tag = ?", id, tag)
+}
+
+// OpenFile opens the file of an item that has one.
 func (s *Store) OpenFile(ctx context.Context, id string) (Item, *os.File, error) {
 	// Looking the item up first also means only known IDs become paths
 	it, err := s.Get(ctx, id)
 	if err != nil {
 		return Item{}, nil, err
 	}
-	if it.Kind != KindImage && it.Kind != KindFile {
+	if it.Mime == "" {
 		return Item{}, nil, ErrNotFound
 	}
 	f, err := os.Open(s.path(it.ID))

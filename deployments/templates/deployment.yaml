@@ -38,8 +38,12 @@ spec:
               value: /data
             - name: STASH_MAX_UPLOAD_MB
               value: {{ .Values.maxUploadMB | quote }}
-            - name: STASH_FETCH_TITLES
-              value: {{ .Values.fetchTitles | quote }}
+            - name: STASH_FETCH_LINKS
+              value: {{ .Values.fetchLinks | quote }}
+            - name: STASH_MAX_MEDIA_MB
+              value: {{ .Values.maxMediaMB | quote }}
+            - name: TZ
+              value: {{ .Values.timezone | quote }}
           ports:
             - name: http
               containerPort: 8080
