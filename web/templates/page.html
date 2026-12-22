@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f6f6f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#101116" media="(prefers-color-scheme: dark)">
   <!-- No eval and no injected styles, so the Content-Security-Policy can stay
        strict; no history cache, so saved things are not kept in the browser -->
   <meta name="htmx-config" content='{"allowEval":false,"includeIndicatorStyles":false,"historyCacheSize":0}'>
@@ -17,16 +19,26 @@
   <script src="/app.js" type="module"></script>
 </head>
 <body hx-ext="morph">
-  <main>
+  <header>
+    <div class="wrap">
+      <a class="brand" href="/"><img src="/icon-192.png" alt="" width="32" height="32"><span>Stash</span></a>
+      <label class="search">
+        <svg class="icon" aria-hidden="true"><use href="/icons.svg#search"/></svg>
+        <input type="search" id="search" name="q" form="filters" value="{{.Query.Search}}" placeholder="Search" aria-label="Search">
+      </label>
+    </div>
+  </header>
+
+  <main class="wrap">
     <form id="composer" hx-post="/api/items" hx-swap="none" hx-disabled-elt="find .primary">
       <textarea id="text" name="text" rows="2" aria-label="Text or link to save"
         placeholder="Type here, or paste or drop anything on the page"></textarea>
-      <input id="tags" name="tags" list="known-tags" autocomplete="off" autocapitalize="none"
-        placeholder="Tags, separated by commas" aria-label="Tags for what you save next">
-      <div class="row">
-        <button type="button" id="paste">Paste</button>
-        <button type="button" id="choose">Choose files</button>
+      <div class="toolbar">
+        <button type="button" id="paste"><svg class="icon" aria-hidden="true"><use href="/icons.svg#paste"/></svg>Paste</button>
+        <button type="button" id="choose"><svg class="icon" aria-hidden="true"><use href="/icons.svg#attach"/></svg>Files</button>
         <input type="file" id="files" multiple hidden>
+        <input id="tags" name="tags" list="known-tags" autocomplete="off" autocapitalize="none"
+          placeholder="Tags, separated by commas" aria-label="Tags for what you save next">
         <button type="submit" class="primary">Save</button>
       </div>
       <progress id="progress" max="1" value="0" aria-label="Upload" hidden></progress>
@@ -36,16 +48,14 @@
          the current filters, and a newer request replaces an older one -->
     <form id="filters" action="/" hx-get="/" hx-target="#list" hx-swap="morph:innerHTML" hx-sync="this:replace"
       hx-trigger="submit, change, input changed delay:200ms from:#search, stash-changed from:body">
-      <div class="row">
-        <input type="search" id="search" name="q" value="{{.Query.Search}}" placeholder="Search" aria-label="Search">
-        <select name="kind" aria-label="Show">
-          <option value="">Everything</option>
-          <option value="link"{{if eq .Query.Kind "link"}} selected{{end}}>Links</option>
-          <option value="text"{{if eq .Query.Kind "text"}} selected{{end}}>Text</option>
-          <option value="image"{{if eq .Query.Kind "image"}} selected{{end}}>Pictures</option>
-          <option value="file"{{if eq .Query.Kind "file"}} selected{{end}}>Files</option>
-        </select>
-      </div>
+      <fieldset class="kinds">
+        <legend>Show</legend>
+        <label><input type="radio" name="kind" value=""{{if not .Query.Kind}} checked{{end}}>All</label>
+        <label><input type="radio" name="kind" value="link"{{if eq .Query.Kind "link"}} checked{{end}}>Links</label>
+        <label><input type="radio" name="kind" value="text"{{if eq .Query.Kind "text"}} checked{{end}}>Text</label>
+        <label><input type="radio" name="kind" value="image"{{if eq .Query.Kind "image"}} checked{{end}}>Pictures</label>
+        <label><input type="radio" name="kind" value="file"{{if eq .Query.Kind "file"}} checked{{end}}>Files</label>
+      </fieldset>
       {{template "tagbar" .}}
     </form>
 
@@ -64,7 +74,7 @@
   {{if .Tags}}
   <fieldset class="tags">
     <legend>Filter by tag</legend>
-    <label class="tag"><input type="radio" name="tag" value=""{{if not .Query.Tag}} checked{{end}}>All</label>
+    <label class="tag"><input type="radio" name="tag" value=""{{if not .Query.Tag}} checked{{end}}>All tags</label>
     {{range .Tags}}
     <label class="tag"><input type="radio" name="tag" value="{{.Tag}}"{{if eq .Tag $.Query.Tag}} checked{{end}}>{{.Tag}} <small>{{.Count}}</small></label>
     {{end}}
@@ -78,7 +88,12 @@
 <ul id="items">
   {{range .Items}}{{template "item" .}}{{end}}
 </ul>
-{{if not .Items}}<p id="empty">{{if .Filtered}}Nothing matches.{{else}}Nothing saved yet.{{end}}</p>{{end}}
+{{if not .Items}}
+<div id="empty">
+  <svg class="icon" aria-hidden="true"><use href="/icons.svg#{{if .Filtered}}search{{else}}paste{{end}}"/></svg>
+  <p>{{if .Filtered}}Nothing matches.{{else}}Nothing saved yet. Paste something to get started.{{end}}</p>
+</div>
+{{end}}
 {{if .Next}}
 <button type="button" id="more" hx-get="/" hx-include="#filters" hx-vals='{"limit": {{.Next}}}'
   hx-target="#list" hx-swap="morph:innerHTML" hx-sync="#filters:replace">Show more</button>

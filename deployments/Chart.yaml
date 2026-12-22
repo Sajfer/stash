@@ -4,7 +4,7 @@ description: Paste board for links, text, pictures and files
 type: application
 
 # Bump on every change to the chart, including appVersion
-version: 0.2.0
+version: 0.3.0
 
 # The image tag; keep it the same as the git tag, without the v
-appVersion: "0.2.0"
+appVersion: "0.3.0"

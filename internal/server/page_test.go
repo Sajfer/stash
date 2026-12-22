@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func (f fixture) addTags(id, tags string) int {
@@ -98,6 +99,27 @@ func TestPage(t *testing.T) {
 	}
 	if rec := f.call(http.MethodGet, "/?limit=x"); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad limit: %d", rec.Code)
+	}
+}
+
+func TestShortURL(t *testing.T) {
+	for link, want := range map[string]string{
+		"https://www.example.com/":            "example.com",
+		"http://example.com:81/a%20b/c?x=1#y": "example.com:81/a b/c",
+	} {
+		if got := shortURL(link); got != want {
+			t.Errorf("%s: %s", link, got)
+		}
+	}
+}
+
+func TestFormatTime(t *testing.T) {
+	at := time.Date(2026, 12, 31, 23, 5, 0, 0, time.UTC)
+	if got := formatTime(at, at); got != "31 Dec, 23:05" {
+		t.Error(got)
+	}
+	if got := formatTime(at, at.Add(time.Hour)); got != "31 Dec 2026, 23:05" {
+		t.Error(got)
 	}
 }
 
