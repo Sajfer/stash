@@ -1,7 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <style>symbol { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }</style>
-  </defs>
+  <!-- Drawn by .icon in style.css: Firefox and Safari block styles in here,
+       because of the Content-Security-Policy -->
   <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
   <symbol id="paste" viewBox="0 0 24 24"><rect x="5" y="4.5" width="14" height="16" rx="2.5"/><path d="M9 4.5V4a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 4v2.5H9zM9 11.5h6M9 15.5h4"/></symbol>
   <symbol id="attach" viewBox="0 0 24 24"><path d="m20 11.5-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.7-7.7"/></symbol>
