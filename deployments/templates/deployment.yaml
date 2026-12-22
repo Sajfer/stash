@@ -40,6 +40,8 @@ spec:
               value: {{ .Values.maxUploadMB | quote }}
             - name: STASH_FETCH_TITLES
               value: {{ .Values.fetchTitles | quote }}
+            - name: TZ
+              value: {{ .Values.timezone | quote }}
           ports:
             - name: http
               containerPort: 8080

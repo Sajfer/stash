@@ -37,7 +37,8 @@ button:hover { border-color: var(--accent); }
 #composer .primary { margin-left: auto; }
 textarea { display: block; width: 100%; margin-bottom: .5rem; resize: vertical; field-sizing: content; max-height: 50vh; }
 progress { width: 100%; margin-top: .5rem; accent-color: var(--accent); }
-.filters { margin: 1.25rem 0 .75rem; }
+#tags { width: 100%; margin-bottom: .5rem; }
+#filters { margin: 1.25rem 0 .75rem; }
 #search { flex: 1; min-width: 0; }
 
 #items { list-style: none; margin: 0; padding: 0; }
@@ -55,7 +56,36 @@ progress { width: 100%; margin-top: .5rem; accent-color: var(--accent); }
 .title { font-weight: 600; text-decoration: none; }
 .sub { color: var(--muted); font-size: .875rem; overflow-wrap: anywhere; }
 .text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
-.text.clamped { max-height: 14rem; overflow: hidden; mask-image: linear-gradient(#000 75%, transparent); }
+/* Long text: the details element before it only holds the switch */
+.long:not([open]) + .text { max-height: 14rem; overflow: hidden; mask-image: linear-gradient(#000 75%, transparent); }
+.long summary { color: var(--accent); cursor: pointer; font-size: .875rem; margin-bottom: .4rem; }
+.item img.broken { display: none; }
+
+.tags { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; margin: .6rem 0 0; padding: 0; border: 0; min-width: 0; }
+.tags legend { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .15rem .6rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+.item .tag a { color: inherit; text-decoration: none; }
+.tag button { border: 0; background: none; padding: 0 .2rem; color: var(--muted); line-height: 1; }
+label.tag { cursor: pointer; background: var(--card); }
+label.tag:hover, .item .tag:hover { border-color: var(--accent); }
+label.tag input { position: absolute; opacity: 0; pointer-events: none; }
+label.tag:has(:checked) { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+label.tag:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.add-tag summary { list-style: none; cursor: pointer; color: var(--muted); font-size: .875rem; padding: .15rem .3rem; }
+.add-tag summary::-webkit-details-marker { display: none; }
+.add-tag[open] summary { display: none; }
+.add-tag form { display: flex; gap: .35rem; }
+.add-tag input { width: 9rem; padding: .15rem .5rem; }
+.add-tag button { padding: .15rem .6rem; font-size: .875rem; }
 .actions { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; margin-top: .6rem; }
 .actions .sub { margin-right: auto; }
 .actions button, .actions a {

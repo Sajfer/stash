@@ -6,14 +6,19 @@ import (
 	"io/fs"
 )
 
-//go:embed static
-var static embed.FS
+//go:embed static templates
+var files embed.FS
 
-// Files returns the UI's files.
-func Files() fs.FS {
-	files, err := fs.Sub(static, "static")
+// Static returns the files that are served as they are.
+func Static() fs.FS { return sub("static") }
+
+// Templates returns the HTML templates.
+func Templates() fs.FS { return sub("templates") }
+
+func sub(dir string) fs.FS {
+	f, err := fs.Sub(files, dir)
 	if err != nil {
 		panic(err) // only for an invalid path
 	}
-	return files
+	return f
 }

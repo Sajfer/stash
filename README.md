@@ -1,7 +1,8 @@
 # stash
 
 A paste board for my own devices: paste, drop or share links, text, pictures
-and files, and find them again on the others. Open pages update live.
+and files, and find them again on the others.
+Things can be tagged, and open pages update live.
 
 ## Security
 
@@ -24,6 +25,7 @@ and saved files never run as part of the site.
   ```sh
   curl -F 'text=https://example.com' https://stash.lab.bretting.se/api/items
   curl -F 'file=@photo.jpg' https://stash.lab.bretting.se/api/items
+  curl -F 'text=Pancakes' -F 'tags=recipes, dinner' https://stash.lab.bretting.se/api/items
   some-command | curl -F 'text=<-' https://stash.lab.bretting.se/api/items
   ```
 
@@ -35,16 +37,28 @@ and saved files never run as part of the site.
 | `STASH_DATA_DIR` | `data` | SQLite database and file contents |
 | `STASH_MAX_UPLOAD_MB` | `512` | Largest single upload |
 | `STASH_FETCH_TITLES` | `true` | Look up titles of saved links, from public addresses only |
+| `TZ` | UTC | Time zone of the dates on the page |
 
 ## API
 
 | | |
 |---|---|
-| `GET /api/items?q=&kind=&limit=` | List; `kind` is `text`, `link`, `image` or `file` |
-| `POST /api/items` | Save a form with `text`, `url`, `title` and any number of `file` |
+| `GET /api/items?q=&kind=&tag=&limit=` | List; `kind` is `text`, `link`, `image` or `file` |
+| `POST /api/items` | Save a form with `text`, `url`, `title`, `tags` (comma-separated) and any number of `file` |
 | `DELETE /api/items/{id}` | Delete |
 | `PUT`, `DELETE /api/items/{id}/pin` | Pin, unpin |
+| `POST /api/items/{id}/tags` | Add the tags in the form field `tags` |
+| `DELETE /api/items/{id}/tags?tag=` | Remove a tag |
+| `GET /api/tags` | Tags in use |
 | `GET /files/{id}` | Contents; `?download` to force a download |
+
+## Development
+
+`go run .` and open http://localhost:8080. The page is Go templates
+(`web/templates`) with [htmx](https://htmx.org); `web/static/app.js` only does
+what htmx cannot, like the clipboard. htmx and idiomorph are copied into
+`web/static`, with the version in the file name, so there is no build step. To
+update one, replace the file and its name in `page.html`.
 
 ## Release
 

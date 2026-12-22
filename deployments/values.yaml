@@ -12,6 +12,8 @@ fullnameOverride: ""
 maxUploadMB: 512
 # Look up the titles of saved links. The server requests each saved page once.
 fetchTitles: true
+# For the dates on the page
+timezone: Europe/Stockholm
 
 persistence:
   size: 10Gi

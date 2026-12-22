@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <!-- No eval and no injected styles, so the Content-Security-Policy can stay
+       strict; no history cache, so saved things are not kept in the browser -->
+  <meta name="htmx-config" content='{"allowEval":false,"includeIndicatorStyles":false,"historyCacheSize":0}'>
+  <title>Stash</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon-192.png">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/htmx-2.0.11.min.js" defer></script>
+  <script src="/idiomorph-ext-0.8.0.min.js" defer></script>
+  <script src="/app.js" type="module"></script>
+</head>
+<body hx-ext="morph">
+  <main>
+    <form id="composer" hx-post="/api/items" hx-swap="none" hx-disabled-elt="find .primary">
+      <textarea id="text" name="text" rows="2" aria-label="Text or link to save"
+        placeholder="Type here, or paste or drop anything on the page"></textarea>
+      <input id="tags" name="tags" list="known-tags" autocomplete="off" autocapitalize="none"
+        placeholder="Tags, separated by commas" aria-label="Tags for what you save next">
+      <div class="row">
+        <button type="button" id="paste">Paste</button>
+        <button type="button" id="choose">Choose files</button>
+        <input type="file" id="files" multiple hidden>
+        <button type="submit" class="primary">Save</button>
+      </div>
+      <progress id="progress" max="1" value="0" aria-label="Upload" hidden></progress>
+    </form>
+
+    <!-- Every reload of the list goes through this form, so it always uses
+         the current filters, and a newer request replaces an older one -->
+    <form id="filters" action="/" hx-get="/" hx-target="#list" hx-swap="morph:innerHTML" hx-sync="this:replace"
+      hx-trigger="submit, change, input changed delay:200ms from:#search, stash-changed from:body">
+      <div class="row">
+        <input type="search" id="search" name="q" value="{{.Query.Search}}" placeholder="Search" aria-label="Search">
+        <select name="kind" aria-label="Show">
+          <option value="">Everything</option>
+          <option value="link"{{if eq .Query.Kind "link"}} selected{{end}}>Links</option>
+          <option value="text"{{if eq .Query.Kind "text"}} selected{{end}}>Text</option>
+          <option value="image"{{if eq .Query.Kind "image"}} selected{{end}}>Pictures</option>
+          <option value="file"{{if eq .Query.Kind "file"}} selected{{end}}>Files</option>
+        </select>
+      </div>
+      {{template "tagbar" .}}
+    </form>
+
+    <div id="list">{{template "list" .}}</div>
+  </main>
+  <div id="drop" hidden>Drop to save</div>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
+
+{{define "update"}}{{template "list" .}}{{template "tagbar" .}}{{end}}
+
+{{define "tagbar"}}
+<div id="tagbar"{{if .Update}} hx-swap-oob="morph"{{end}}>
+  <input type="hidden" name="limit" value="{{.Query.Limit}}">
+  {{if .Tags}}
+  <fieldset class="tags">
+    <legend>Filter by tag</legend>
+    <label class="tag"><input type="radio" name="tag" value=""{{if not .Query.Tag}} checked{{end}}>All</label>
+    {{range .Tags}}
+    <label class="tag"><input type="radio" name="tag" value="{{.Tag}}"{{if eq .Tag $.Query.Tag}} checked{{end}}>{{.Tag}} <small>{{.Count}}</small></label>
+    {{end}}
+  </fieldset>
+  {{end}}
+  <datalist id="known-tags">{{range .Tags}}<option value="{{.Tag}}"></option>{{end}}</datalist>
+</div>
+{{end}}
+
+{{define "list"}}
+<ul id="items">
+  {{range .Items}}{{template "item" .}}{{end}}
+</ul>
+{{if not .Items}}<p id="empty">{{if .Filtered}}Nothing matches.{{else}}Nothing saved yet.{{end}}</p>{{end}}
+{{if .Next}}
+<button type="button" id="more" hx-get="/" hx-include="#filters" hx-vals='{"limit": {{.Next}}}'
+  hx-target="#list" hx-swap="morph:innerHTML" hx-sync="#filters:replace">Show more</button>
+{{end}}
+{{end}}
