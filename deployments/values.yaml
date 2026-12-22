@@ -1,0 +1,67 @@
+image:
+  repository: ghcr.io/sajfer/stash
+  pullPolicy: IfNotPresent
+  # Defaults to the chart appVersion
+  tag: ""
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Largest single upload
+maxUploadMB: 512
+# Look up the titles of saved links. The server requests each saved page once.
+fetchTitles: true
+
+persistence:
+  size: 10Gi
+  # Empty uses the cluster's default class
+  storageClass: ""
+
+serviceAccount:
+  create: true
+  # Stash never talks to the Kubernetes API
+  automount: false
+  annotations: {}
+  name: ""
+
+service:
+  type: ClusterIP
+  port: 8080
+
+httpRoute:
+  enabled: true
+  annotations: {}
+  parentRefs:
+    - name: homelab-gateway
+      namespace: default
+  hostnames:
+    - stash.lab.bretting.se
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  # Skip the recursive ownership change once the volume is right
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
